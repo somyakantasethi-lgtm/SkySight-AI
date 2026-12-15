@@ -1,0 +1,12 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+ultralytics>=8.3
+lap>=0.5.12
+torch>=2.2
+torchvision>=0.17
+opencv-python>=4.9
+streamlit>=1.49
+pandas>=2.1
+PyYAML>=6.0
+python-dotenv>=1.0
+supabase>=2.0
+pytest>=8.0

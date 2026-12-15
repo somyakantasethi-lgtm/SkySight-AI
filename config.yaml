@@ -1,0 +1,65 @@
+# SkySight AI configuration
+# Edit values here or override them from the dashboard / CLI flags.
+
+defaults:
+  model_path: yolo11n.pt          # Ultralytics model (auto-downloaded on first run)
+  tracker: bytetrack.yaml         # Ultralytics built-in ByteTrack config
+  device: auto                    # auto | cpu | cuda | cuda:0 | mps
+  conf: 0.30
+  iou: 0.50
+  imgsz: 640
+  classes: null                   # COCO class ids (null = all classes)
+  camera_width: 1280
+  camera_height: 720
+
+  reid:
+    enabled: true
+    model: osnet_x0_25_msmt17     # osnet_x0_25_msmt17 | osnet_x0_5_msmt17 | osnet_x1_0_msmt17 | ...
+    threshold: 0.55               # cosine similarity needed to re-use an identity
+    ttl_s: 30.0                   # how long a lost identity stays matchable (seconds)
+    ema: 0.85                     # prototype update momentum (higher = slower update)
+    classes: [person]             # only these classes use appearance embeddings
+    min_box_height: 40            # skip ReID for tiny boxes (px)
+    weights_dir: models/weights
+    color_fallback: true          # fall back to color-histogram embeddings if OSNet is unavailable
+
+  trajectory:
+    max_points: 80                # trail length (points per identity)
+    min_step_px: 2.0              # minimum movement before a new trail point is stored
+    speed_window_s: 1.0           # time window used to estimate speed (px/s)
+    speed_smooth: 5               # moving-average window over speed samples
+
+  storage:
+    enabled: true
+    every_n_frames: 5             # sample detections/trajectory points every N frames
+    flush_interval_s: 2.0         # background flush interval
+    sqlite_path: data/skysight.db
+
+# Profiles tune the pipeline for a camera type. Select with --profile / sidebar.
+profiles:
+  webcam:
+    conf: 0.30
+    iou: 0.50
+    imgsz: 640
+    classes: null
+    camera_width: 1280
+    camera_height: 720
+    reid:
+      min_box_height: 40
+    trajectory:
+      max_points: 80
+
+  aerial:                         # drone / UAV footage
+    conf: 0.20                    # small objects need a lower threshold
+    iou: 0.50
+    imgsz: 1280                   # higher resolution helps spot people from above
+    classes: null
+    camera_width: null            # keep native stream resolution
+    camera_height: null
+    reid:
+      min_box_height: 14
+      threshold: 0.50
+    trajectory:
+      max_points: 200
+      min_step_px: 1.0
+      speed_window_s: 2.0
