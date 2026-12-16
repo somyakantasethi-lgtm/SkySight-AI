@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from src.config import load_config, project_root, resolve_device, resolve_path
+from src.config import available_gpu, load_config, project_root, resolve_device, resolve_path
 
 
 def test_profiles_have_expected_defaults():
@@ -49,6 +49,29 @@ def test_resolve_device_explicit_and_auto():
     assert resolve_device("cpu") == "cpu"
     assert resolve_device("cuda:1") == "cuda:1"
     assert resolve_device("auto") in ("cpu", "cuda:0", "mps")
+
+
+def test_default_device_is_cpu():
+    for profile in ("webcam", "aerial"):
+        cfg = load_config(profile)
+        assert cfg.device == "cpu"
+        assert resolve_device(cfg.device) == "cpu"
+
+
+def test_available_gpu_returns_string_or_none():
+    gpu = available_gpu()
+    assert gpu is None or gpu.startswith("cuda") or gpu == "mps"
+
+
+def test_resolve_device_auto_uses_available_gpu(monkeypatch):
+    import src.config as config
+
+    monkeypatch.setattr(config, "available_gpu", lambda: "cuda:0")
+    assert config.resolve_device("auto") == "cuda:0"
+    monkeypatch.setattr(config, "available_gpu", lambda: None)
+    assert config.resolve_device("auto") == "cpu"
+    # Explicit selections always win over auto detection.
+    assert config.resolve_device("mps") == "mps"
 
 
 def test_project_root_override_redirects_relative_paths(tmp_path, monkeypatch):

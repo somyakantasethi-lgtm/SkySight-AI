@@ -4,7 +4,7 @@
 defaults:
   model_path: yolo11n.pt          # Ultralytics model (auto-downloaded on first run)
   tracker: bytetrack.yaml         # Ultralytics built-in ByteTrack config
-  device: auto                    # auto | cpu | cuda | cuda:0 | mps
+  device: cpu                     # cpu (default) | cuda | cuda:0 | mps | auto
   conf: 0.30
   iou: 0.50
   imgsz: 640

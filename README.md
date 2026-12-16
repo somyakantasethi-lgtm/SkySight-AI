@@ -4,7 +4,7 @@
 
 SkySight AI started as a webcam prototype with a live-camera interface and AI detection visualisation, and grew with a drone (aerial) camera profile for aerial video analysis. It detects objects with **YOLO11n**, tracks them with **ByteTrack**, re-identifies people with **OSNet/TorchReID** appearance embeddings under persistent UUID identities, analyses their trajectories, stores everything in **Supabase PostgreSQL** (with a local SQLite fallback) and presents it all in an interactive **Streamlit** dashboard.
 
-> Status: rebuilt from scratch and ready to run. It works on CPU out of the box and automatically uses an NVIDIA GPU (CUDA) when one is available.
+> Status: rebuilt from scratch and ready to run. It runs on CPU by default; tick **Use GPU acceleration** in the Streamlit sidebar (or pass `--device cuda:0`) to run inference on a GPU when one is available.
 
 ---
 
@@ -107,6 +107,10 @@ cd frontend; npm run dev                # UI on :5173 with /api + /ws proxy
 * **About** – pipeline explanation, stack, profiles and run commands.
 * **Stop** ends the session, finalises the recording and flushes everything to SQLite (or Supabase when configured).
 
+### Legacy Streamlit dashboard
+
+Run `streamlit run app.py` (locally or hosted, e.g. Streamlit Community Cloud). Pick a source in the sidebar: **Sample video**, **Webcam** (server-side camera), **Browser webcam (WebRTC)** for the visitor's own camera, **Video file** upload, or **Drone stream**. Inference runs on the **CPU by default**; tick **Use GPU acceleration** in the sidebar to run YOLO11n + OSNet on a detected CUDA or Apple MPS GPU (the checkbox is disabled with a note when no GPU is available).
+
 ---
 
 ## 🖥️ Command line
@@ -153,7 +157,7 @@ frame   150 |   4.9 fps | active  0 | IDs   3 | REID   2 | 213.6 ms
 | Setting | Default | Notes |
 | --- | --- | --- |
 | `model_path` | `yolo11n.pt` | Any Ultralytics model path (e.g. a fine-tuned drone detector). |
-| `device` | `auto` | `auto` picks CUDA → MPS → CPU. |
+| `device` | `cpu` | `cpu` is the default; set `cuda:0` (or tick **Use GPU acceleration** in the Streamlit sidebar) to use a CUDA/MPS GPU. `auto` picks CUDA → MPS → CPU. |
 | `conf`, `iou`, `imgsz` | `0.30`, `0.50`, `640` | Aerial profile: `0.20`, `0.50`, `1280`. |
 | `reid.enabled` | `true` | Person re-identification. |
 | `reid.model` | `osnet_x0_25_msmt17` | Also `osnet_x0_5/0_75/1_0_msmt17`, ImageNet variants. |
@@ -240,7 +244,7 @@ Writes are queued and flushed in batches by a background thread, so database/net
 
 ```powershell
 python -m pytest -q
-# 25 passed
+# 35 passed
 ```
 
 The suite covers the identity gallery (re-association, TTL, active-track protection, EMA), trajectory math, SQLite storage round-trip and failure resilience, config profiles/overrides, and an end-to-end pipeline test using a scripted detector (no model download needed).
@@ -249,7 +253,7 @@ The suite covers the identity gallery (re-association, TTL, active-track protect
 
 ## ⚡ Performance notes
 
-* **GPU:** install the CUDA build of PyTorch from <https://pytorch.org/get-started/locally/> (the plain `pip install torch` is CPU-only). SkySight AI logs the detected device in the sidebar and CLI; no code changes are needed.
+* **GPU (optional):** inference defaults to the CPU. Install the CUDA build of PyTorch from <https://pytorch.org/get-started/locally/> (the plain `pip install torch` is CPU-only), then tick **Use GPU acceleration** in the Streamlit sidebar (the checkbox is disabled with a note when no GPU is detected) or pass `--device cuda:0` to the CLI. The sidebar caption and CLI output show the active device.
 * **Measured on CPU** (this machine, no NVIDIA GPU): YOLO11n at 640 px plus OSNet x0.25 re-ID runs at roughly **3–7 FPS** on 432p video. On an NVIDIA GPU expect real-time performance at 720p–1080p.
 * To speed up CPU runs: disable Re-ID, lower `imgsz` to 480, or set `reid.model` to `osnet_x0_25_msmt17` (default).
 

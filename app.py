@@ -15,7 +15,7 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from src.config import device_label, load_config, resolve_device, resolve_path
+from src.config import available_gpu, device_label, load_config, resolve_device, resolve_path
 from src.storage import StorageSink, fetch_summary, storage_backend_name
 from src.tracker import VisionPipeline
 from src.video_source import DEFAULT_SAMPLE, SAMPLE_FILES, FrameQueueSource, list_webcams, open_source
@@ -27,15 +27,42 @@ except Exception:  # pragma: no cover - package missing
     WebRtcMode = None  # type: ignore[assignment]
     webrtc_streamer = None  # type: ignore[assignment]
 
+try:  # control-flow exceptions raised by Streamlit on reruns / stops
+    from streamlit.runtime.scriptrunner_utils.exceptions import RerunException, StopException
+except Exception:  # pragma: no cover - older Streamlit layout
+    try:
+        from streamlit.runtime.scriptrunner import RerunException, StopException  # type: ignore[no-redef]
+    except Exception:
+        class RerunException(BaseException):  # type: ignore[no-redef]
+            pass
+
+        class StopException(BaseException):  # type: ignore[no-redef]
+            pass
+
 load_dotenv(resolve_path(".env"))
 
-# token -> FrameQueueSource fed by the browser-camera callback thread
-_BROWSER_CAMERAS: dict[str, FrameQueueSource] = {}
+st.set_page_config(page_title="SkySight AI", page_icon="🎯", layout="wide")
+
+
+@st.cache_resource
+def _browser_camera_registry() -> dict[str, FrameQueueSource]:
+    """token -> FrameQueueSource shared across Streamlit reruns and script modules.
+
+    The WebRTC callback runs on a worker thread that keeps a reference to the
+    module globals of the run that created it, so a plain module-level dict
+    would be recreated (and emptied) on every rerun.
+    """
+    return {}
 
 
 def _browser_camera_callback(token: str):
+    # Resolve the shared registry on the script thread and capture it: the
+    # callback itself runs on the WebRTC worker thread, outside Streamlit's
+    # script context.
+    registry = _browser_camera_registry()
+
     def callback(frame):
-        source = _BROWSER_CAMERAS.get(token)
+        source = registry.get(token)
         if source is not None:
             try:
                 source.push(frame.to_ndarray(format="bgr24"))
@@ -44,8 +71,6 @@ def _browser_camera_callback(token: str):
         return frame
 
     return callback
-
-st.set_page_config(page_title="SkySight AI", page_icon="🎯", layout="wide")
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +118,7 @@ def finalize_session(notice: str | None = None) -> bool:
     src = st.session_state.pop("source", None)
     token = st.session_state.get("webrtc_token")
     if token:
-        _BROWSER_CAMERAS.pop(token, None)
+        _browser_camera_registry().pop(token, None)
     sink = st.session_state.pop("sink", None)
     meta = st.session_state.pop("session_meta", None)
     started_unix = st.session_state.pop("started_unix", None)
@@ -232,6 +257,20 @@ with st.sidebar:
     )
     base_cfg = load_config(profile)
 
+    gpu_device = available_gpu()
+    use_gpu = st.checkbox(
+        "Use GPU acceleration" + (f" ({device_label(gpu_device)})" if gpu_device else ""),
+        value=False,
+        disabled=running_now or gpu_device is None,
+        help=(
+            "Off by default: YOLO11n and OSNet run on the CPU. Turn this on to run them on the GPU "
+            "when this machine has a CUDA GPU (or Apple Silicon GPU)."
+        ),
+    )
+    if gpu_device is None:
+        st.caption("No GPU detected on this machine — running on CPU.")
+    device_choice = gpu_device if (use_gpu and gpu_device) else "cpu"
+
     with st.expander("Pipeline settings", expanded=False):
         save_db = st.checkbox("Save session to database", value=base_cfg.storage.enabled)
         conf = st.slider("Detection confidence", 0.05, 0.95, float(base_cfg.conf), 0.05, key=f"conf_{profile}")
@@ -260,7 +299,9 @@ with st.sidebar:
     btn_start_col, btn_stop_col = st.columns(2)
     start_clicked = btn_start_col.button("▶ Start", type="primary", width="stretch", disabled=running_now or camera_blocked)
     stop_clicked = btn_stop_col.button("⏹ Stop", width="stretch", disabled=not running_now)
-    st.caption(f"Device: {device_label(resolve_device())} · Storage: {storage_backend_name().upper()}")
+    st.caption(
+        f"Device: {device_label(resolve_device(device_choice))} · Storage: {storage_backend_name().upper()}"
+    )
     if storage_backend_name() == "sqlite":
         st.caption("Tip: add `SUPABASE_URL` + `SUPABASE_KEY` to `.env` to store sessions in Supabase PostgreSQL.")
 
@@ -277,9 +318,9 @@ if (start_error := st.session_state.pop("start_error", None)) is not None:
     st.error(f"Could not start the session: {start_error}")
 
 if stop_clicked and st.session_state.get("running"):
-    if not finalize_session("Session stopped."):
-        st.session_state["notice"] = "Session stopped."
+    finalize_session("Session stopped.")
     running_now = False
+    st.rerun()
 elif start_clicked and not st.session_state.get("running"):
     pipe = src = sink = None
     try:
@@ -307,6 +348,7 @@ elif start_clicked and not st.session_state.get("running"):
             source_arg = stream_url.strip()
 
         overrides = {
+            "device": device_choice,
             "conf": conf,
             "imgsz": imgsz,
             "reid": {"enabled": reid_enabled, "model": reid_model, "threshold": reid_threshold},
@@ -320,7 +362,7 @@ elif start_clicked and not st.session_state.get("running"):
             if source_type == "Browser webcam (WebRTC)":
                 token = str(st.session_state.get("webrtc_token", ""))
                 src = FrameQueueSource("browser webcam")
-                _BROWSER_CAMERAS[token] = src
+                _browser_camera_registry()[token] = src
             else:
                 src = open_source(source_arg, cfg)
             meta = pipe.session_meta(src.label)
@@ -344,7 +386,7 @@ elif start_clicked and not st.session_state.get("running"):
         running_now = True
     except Exception as exc:
         if isinstance(src, FrameQueueSource):
-            _BROWSER_CAMERAS.pop(str(st.session_state.get("webrtc_token", "")), None)
+            _browser_camera_registry().pop(str(st.session_state.get("webrtc_token", "")), None)
         if src is not None:
             src.close()
         if sink is not None:
@@ -500,10 +542,10 @@ else:
         f"storage: {sink.name.upper() if sink is not None else 'off'}"
     )
     end_reason: str | None = None
-    did_finalize = False
     # Optional frame cap (handy for smoke tests / quick demos); 0 = run until the source ends.
     max_frames = int(os.getenv("SKYSIGHT_MAX_FRAMES", "0") or 0)
     waiting_notice_at = 0.0
+    did_finalize = False
     try:
         while st.session_state.get("running", False):
             ok, frame, ts = src.read()
@@ -554,10 +596,21 @@ else:
                         width="stretch",
                         height=280,
                     )
+    except RerunException:
+        # Streamlit wants to rerun the script (widget click, WebRTC component
+        # update, Stop click, ...). Keep the running pipeline and source alive in
+        # session_state: the next run re-enters this loop and resumes streaming.
+        raise
+    except StopException:
+        # The script run was stopped for good (e.g. st.stop); release resources.
+        did_finalize = finalize_session(end_reason or "Session finished.")
+        raise
     except Exception as exc:  # keep the UI responsive and persist what we have
         end_reason = f"Session ended with an error: {exc}"
-        st.exception(exc)
-    finally:
-        did_finalize = finalize_session(end_reason or "Session finished.")
+        try:
+            st.exception(exc)
+        except Exception:
+            pass
+    did_finalize = finalize_session(end_reason or "Session finished.") or did_finalize
     if did_finalize:
         st.rerun()

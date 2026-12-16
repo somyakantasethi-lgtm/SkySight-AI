@@ -72,7 +72,7 @@ class PipelineConfig:
     profile: str = "webcam"
     model_path: str = "yolo11n.pt"
     tracker: str = "bytetrack.yaml"
-    device: str = "auto"
+    device: str = "cpu"
     conf: float = 0.30
     iou: float = 0.50
     imgsz: int = 640
@@ -128,11 +128,8 @@ def load_config(
     return PipelineConfig(reid=reid, trajectory=trajectory, storage=storage, **merged)
 
 
-def resolve_device(preference: str = "auto") -> str:
-    """Pick the best available torch device: CUDA > MPS > CPU."""
-    pref = (preference or "auto").lower()
-    if pref != "auto":
-        return pref
+def available_gpu() -> str | None:
+    """Return the best GPU accelerator available to torch (CUDA or Apple MPS), or None."""
     try:
         import torch
 
@@ -142,7 +139,15 @@ def resolve_device(preference: str = "auto") -> str:
             return "mps"
     except Exception:
         pass
-    return "cpu"
+    return None
+
+
+def resolve_device(preference: str = "auto") -> str:
+    """Resolve a device preference: explicit values win, ``auto`` picks GPU > CPU."""
+    pref = (preference or "auto").lower()
+    if pref != "auto":
+        return pref
+    return available_gpu() or "cpu"
 
 
 def device_label(device: str) -> str:
