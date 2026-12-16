@@ -167,9 +167,7 @@ python -m scripts.run_cli \\
           </div>
         </div>
         <p className="muted small">
-          Offline desktop build: <code>python -m PyInstaller skysight.spec</code> produces{" "}
-          <code>dist\SkySight AI\SkySight AI.exe</code> — a native window with the bundled backend, models and
-          SQLite database. The original Streamlit dashboard remains available with <code>streamlit run app.py</code>.
+          The original Streamlit dashboard remains available with <code>streamlit run app.py</code>.
         </p>
       </SectionCard>
 

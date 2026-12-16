@@ -109,36 +109,6 @@ cd frontend; npm run dev                # UI on :5173 with /api + /ws proxy
 
 ---
 
-## 🪟 Desktop app (offline)
-
-The same dashboard ships as a Windows desktop app: a native window (Edge WebView2), a bundled FastAPI backend, cached models and a local SQLite database — no terminal, browser or internet needed.
-
-```powershell
-# Cache the models and sample clips first (one-time, needs internet)
-python -m scripts.run_cli --source sample --max-frames 1 --no-display --no-save
-
-# Build the executable (frontend must be built first)
-python -m PyInstaller skysight.spec --noconfirm --clean
-# → dist/SkySight AI/SkySight AI.exe
-```
-
-Or run `powershell -ExecutionPolicy Bypass -File scripts\build_desktop.ps1`, which does the caching, icon and build in one go.
-
-Run `SkySight AI.exe` (or a shortcut to it). On first launch the app seeds `config.yaml`, YOLO11n + OSNet weights and the sample clips into `%LOCALAPPDATA%\SkySight AI\`, then starts the backend on a free localhost port.
-
-| What | Where |
-| --- | --- |
-| Database | `%LOCALAPPDATA%\SkySight AI\data\skysight.db` |
-| Recordings / uploads | `%LOCALAPPDATA%\SkySight AI\data\recordings`, `...\data\uploads` |
-| Weights / samples / config | `%LOCALAPPDATA%\SkySight AI\models`, `...\data\samples`, `...\config.yaml` |
-| Logs | `%LOCALAPPDATA%\SkySight AI\logs\desktop.log` |
-
-Override the data folder with `SKYSIGHT_HOME`. Start it without the window (`--no-window`), in your browser (`--browser`) or on a fixed port (`--port 8000`) if you need to debug it.
-
-> The desktop window relies on WebView2, which ships with Windows 11 and current Windows 10. Camera capture is best in the browser build; sample clips, uploads, drone streams, recordings and the full session browser work everywhere.
-
----
-
 ## 🖥️ Command line
 
 The same pipeline runs headlessly:
@@ -232,8 +202,6 @@ Writes are queued and flushed in batches by a background thread, so database/net
 
 ```
 ├── app.py                  # Legacy Streamlit dashboard (still works)
-├── desktop/app.py          # Desktop launcher: native window + local backend
-├── skysight.spec           # PyInstaller spec for the Windows app
 ├── config.yaml             # Defaults + webcam / aerial profiles
 ├── requirements.txt
 ├── .env.example            # Supabase credentials template
@@ -250,8 +218,7 @@ Writes are queued and flushed in batches by a background thread, so database/net
 ├── scripts/
 │   ├── run_web.py          # Start the web app
 │   ├── run_cli.py          # Headless runner (webcam / file / stream / sample)
-│   ├── vendor_fonts.py     # Refresh the bundled webfonts
-│   └── make_icon.py        # Generate build/icon.ico
+│   └── vendor_fonts.py     # Refresh the bundled webfonts
 ├── src/
 │   ├── config.py           # Typed config loading, project/data roots
 │   ├── osnet.py            # Self-contained OSNet backbone + weight download
