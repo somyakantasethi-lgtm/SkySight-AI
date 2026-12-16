@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 from src.config import device_label, load_config, resolve_device, resolve_path
 from src.storage import StorageSink, fetch_summary, storage_backend_name
 from src.tracker import VisionPipeline
-from src.video_source import DEFAULT_SAMPLE, SAMPLE_FILES, open_source
+from src.video_source import DEFAULT_SAMPLE, SAMPLE_FILES, list_webcams, open_source
 from src.viz import draw_overlay
 
 load_dotenv(resolve_path(".env"))
@@ -142,8 +142,28 @@ with st.sidebar:
         )
         st.caption(SAMPLE_FILES[sample_name])
     elif source_type == "Webcam":
-        cam_index = int(st.number_input("Camera index", min_value=0, max_value=8, value=0, step=1, disabled=running_now))
-        st.caption("Uses DirectShow on Windows. Close other apps that hold the camera.")
+        if "webcam_scan" not in st.session_state:
+            st.session_state["webcam_scan"] = list_webcams()
+        if st.button("↻ Rescan cameras", disabled=running_now):
+            st.session_state["webcam_scan"] = list_webcams()
+        detected = st.session_state["webcam_scan"]
+        if detected:
+            cam_index = int(
+                st.selectbox(
+                    "Camera index",
+                    detected,
+                    index=0,
+                    format_func=lambda i: f"Camera {i}" + (" (default)" if i == 0 else ""),
+                    disabled=running_now,
+                    help="Only cameras that answered a quick test grab are listed.",
+                )
+            )
+            st.caption("Pick the camera that answered. Close other apps that hold it.")
+        else:
+            cam_index = int(
+                st.number_input("Camera index", min_value=0, max_value=8, value=0, step=1, disabled=running_now)
+            )
+            st.caption("No camera answered a test grab. Close other apps using it, check Windows camera privacy settings, then rescan.")
     elif source_type == "Video file":
         uploaded = st.file_uploader(
             "Upload a clip (webcam recording or drone footage)", type=["mp4", "mov", "avi", "mkv", "webm"], disabled=running_now

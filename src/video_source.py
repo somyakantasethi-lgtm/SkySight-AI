@@ -84,19 +84,57 @@ class VideoSource:
         self.close()
 
 
-def _open_webcam(index: int, cfg: PipelineConfig | None) -> VideoSource:
-    backends = [cv2.CAP_DSHOW, cv2.CAP_ANY] if os.name == "nt" else [cv2.CAP_ANY]
-    cap = None
-    for backend in backends:
+WEBCAM_SCAN_MAX = 4
+
+
+def _camera_backends() -> list[int]:
+    if os.name == "nt":
+        # DirectShow is the quickest to open and probe; Media Foundation catches
+        # devices DirectShow refuses.
+        return [cv2.CAP_DSHOW, cv2.CAP_MSMF]
+    return [cv2.CAP_ANY]
+
+
+def _try_open_camera(index: int) -> cv2.VideoCapture | None:
+    """Open a camera index on the first backend that also delivers a frame."""
+    for backend in _camera_backends():
         candidate = cv2.VideoCapture(index, backend)
         if candidate.isOpened():
-            cap = candidate
-            break
+            try:
+                ok, frame = candidate.read()
+            except Exception:
+                ok, frame = False, None
+            if ok and frame is not None:
+                return candidate
         candidate.release()
+    return None
+
+
+def list_webcams(max_index: int = WEBCAM_SCAN_MAX) -> list[int]:
+    """Indices of cameras that answer a quick test grab on this machine."""
+    found: list[int] = []
+    for index in range(0, max_index + 1):
+        cap = _try_open_camera(index)
+        if cap is not None:
+            cap.release()
+            found.append(index)
+    return found
+
+
+def _open_webcam(index: int, cfg: PipelineConfig | None) -> VideoSource:
+    cap = _try_open_camera(index)
     if cap is None:
+        others = [i for i in list_webcams() if i != index]
+        if others:
+            tried = ", ".join(str(i) for i in others)
+            raise RuntimeError(
+                f"Could not open webcam {index}. Camera index {tried} responded instead — "
+                f"pick index {others[0]} in the sidebar."
+            )
         raise RuntimeError(
-            f"Could not open webcam {index}. Check that no other application is using it "
-            "and that camera permissions are enabled."
+            f"Could not open webcam {index}. No camera answered at indices 0-{WEBCAM_SCAN_MAX}: "
+            "check that it is plugged in, close any other app that is using it, and allow "
+            "camera access for desktop apps in Windows Settings > Privacy & security > Camera."
         )
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     if cfg is not None:
