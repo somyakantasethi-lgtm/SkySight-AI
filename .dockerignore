@@ -1,0 +1,17 @@
+.git
+.venv
+.tools
+__pycache__
+*.pyc
+.pytest_cache
+.env
+data
+models
+out
+runs
+build
+dist
+frontend/node_modules
+frontend/dist
+tests
+*.log

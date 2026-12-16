@@ -1,6 +1,8 @@
+from pathlib import Path
+
 import pytest
 
-from src.config import load_config, resolve_device
+from src.config import load_config, project_root, resolve_device, resolve_path
 
 
 def test_profiles_have_expected_defaults():
@@ -47,3 +49,12 @@ def test_resolve_device_explicit_and_auto():
     assert resolve_device("cpu") == "cpu"
     assert resolve_device("cuda:1") == "cuda:1"
     assert resolve_device("auto") in ("cpu", "cuda:0", "mps")
+
+
+def test_project_root_override_redirects_relative_paths(tmp_path, monkeypatch):
+    """The desktop app points SKYSIGHT_ROOT at its per-user data folder."""
+    monkeypatch.setenv("SKYSIGHT_ROOT", str(tmp_path))
+    assert project_root() == tmp_path.resolve()
+    assert resolve_path("data/skysight.db") == tmp_path.resolve() / "data" / "skysight.db"
+    assert resolve_path(Path("models/weights")) == tmp_path.resolve() / "models" / "weights"
+    assert resolve_path("C:/absolute/path.mp4").is_absolute()

@@ -169,9 +169,116 @@ class SQLiteBackend:
             "total_detections": total_detections,
         }
 
+    # -- detailed read APIs (used by the web API) ----------------------- #
+    def list_sessions(self, limit: int = 50, offset: int = 0, q: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            where, params = "", []
+            if q:
+                where = "WHERE source LIKE ? OR id LIKE ?"
+                like = f"%{q}%"
+                params = [like, like]
+            total = self._conn.execute(f"SELECT COUNT(*) FROM sessions {where}", params).fetchone()[0]
+            rows = [
+                dict(r)
+                for r in self._conn.execute(
+                    f"SELECT * FROM sessions {where} ORDER BY started_at DESC LIMIT ? OFFSET ?",
+                    [*params, int(limit), int(offset)],
+                ).fetchall()
+            ]
+        return {"sessions": rows, "total": int(total), "limit": int(limit), "offset": int(offset)}
+
+    def get_session(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM sessions WHERE id=?", (session_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_identities(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = [
+                dict(r)
+                for r in self._conn.execute(
+                    "SELECT * FROM identities WHERE session_id=? ORDER BY first_frame ASC", (session_id,)
+                ).fetchall()
+            ]
+        return _decode_json_fields(rows, ("last_bbox",))
+
+    def get_class_counts(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                dict(r)
+                for r in self._conn.execute(
+                    "SELECT class_name, COUNT(*) AS count FROM detections WHERE session_id=? "
+                    "GROUP BY class_name ORDER BY count DESC",
+                    (session_id,),
+                ).fetchall()
+            ]
+
+    def get_activity(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                dict(r)
+                for r in self._conn.execute(
+                    "SELECT frame_idx, COUNT(*) AS count FROM detections WHERE session_id=? "
+                    "GROUP BY frame_idx ORDER BY frame_idx",
+                    (session_id,),
+                ).fetchall()
+            ]
+
+    def get_trajectories(self, session_id: str, identity_id: str | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT identity_id, frame_idx, ts, x, y, speed_px_s, bbox FROM trajectories WHERE session_id=?"
+        params: list[Any] = [session_id]
+        if identity_id:
+            sql += " AND identity_id=?"
+            params.append(identity_id)
+        sql += " ORDER BY identity_id, frame_idx"
+        with self._lock:
+            rows = [dict(r) for r in self._conn.execute(sql, params).fetchall()]
+        return _decode_json_fields(rows, ("bbox",))
+
+    def get_detections(self, session_id: str, limit: int = 5000, offset: int = 0) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = [
+                dict(r)
+                for r in self._conn.execute(
+                    "SELECT identity_id, track_id, frame_idx, ts, class_name, confidence, bbox "
+                    "FROM detections WHERE session_id=? ORDER BY frame_idx ASC LIMIT ? OFFSET ?",
+                    (session_id, int(limit), int(offset)),
+                ).fetchall()
+            ]
+        return _decode_json_fields(rows, ("bbox",))
+
+    def overview(self) -> dict[str, Any]:
+        with self._lock:
+            def count(table: str) -> int:
+                return int(self._conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+            latest = self._conn.execute(
+                "SELECT id, source, started_at FROM sessions ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+        return {
+            "backend": self.name,
+            "sessions": count("sessions"),
+            "identities": count("identities"),
+            "detections": count("detections"),
+            "trajectories": count("trajectories"),
+            "latest_session": dict(latest) if latest else None,
+        }
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+
+def _decode_json_fields(rows: list[dict[str, Any]], fields: tuple[str, ...]) -> list[dict[str, Any]]:
+    for row in rows:
+        for field in fields:
+            value = row.get(field)
+            if isinstance(value, str) and value:
+                try:
+                    row[field] = json.loads(value)
+                except (ValueError, TypeError):
+                    pass
+    return rows
 
 
 class SupabaseBackend:
@@ -228,6 +335,100 @@ class SupabaseBackend:
             "total_detections": total_detections,
         }
 
+    # -- detailed read APIs (used by the web API) ----------------------- #
+    def list_sessions(self, limit: int = 50, offset: int = 0, q: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            query = self.client.table("sessions").select("*", count="exact")
+            if q:
+                query = query.ilike("source", f"%{q}%")
+            result = query.order("started_at", desc=True).range(offset, offset + limit - 1).execute()
+        return {"sessions": result.data or [], "total": int(result.count or 0), "limit": limit, "offset": offset}
+
+    def get_session(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            rows = self.client.table("sessions").select("*").eq("id", session_id).limit(1).execute().data or []
+        return rows[0] if rows else None
+
+    def get_identities(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = (
+                self.client.table("identities")
+                .select("*")
+                .eq("session_id", session_id)
+                .order("first_frame")
+                .limit(2000)
+                .execute()
+                .data
+                or []
+            )
+        return rows
+
+    def get_class_counts(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = (
+                self.client.table("detections").select("class_name").eq("session_id", session_id).limit(50000).execute().data
+                or []
+            )
+        counts: dict[str, int] = defaultdict(int)
+        for row in rows:
+            counts[row["class_name"]] += 1
+        return [{"class_name": k, "count": v} for k, v in sorted(counts.items(), key=lambda kv: -kv[1])]
+
+    def get_activity(self, session_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = (
+                self.client.table("detections").select("frame_idx").eq("session_id", session_id).limit(50000).execute().data
+                or []
+            )
+        counts: dict[int, int] = defaultdict(int)
+        for row in rows:
+            counts[int(row["frame_idx"])] += 1
+        return [{"frame_idx": k, "count": v} for k, v in sorted(counts.items())]
+
+    def get_trajectories(self, session_id: str, identity_id: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            query = (
+                self.client.table("trajectories")
+                .select("identity_id, frame_idx, ts, x, y, speed_px_s, bbox")
+                .eq("session_id", session_id)
+            )
+            if identity_id:
+                query = query.eq("identity_id", identity_id)
+            rows = query.order("identity_id").order("frame_idx").limit(20000).execute().data or []
+        return rows
+
+    def get_detections(self, session_id: str, limit: int = 5000, offset: int = 0) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = (
+                self.client.table("detections")
+                .select("identity_id, track_id, frame_idx, ts, class_name, confidence, bbox")
+                .eq("session_id", session_id)
+                .order("frame_idx")
+                .range(offset, offset + limit - 1)
+                .execute()
+                .data
+                or []
+            )
+        return rows
+
+    def overview(self) -> dict[str, Any]:
+        with self._lock:
+            def count(table: str) -> int:
+                return int(self.client.table(table).select("id", count="exact").limit(1).execute().count or 0)
+
+            latest = (
+                self.client.table("sessions").select("id, source, started_at").order("started_at", desc=True).limit(1).execute().data
+                or []
+            )
+        return {
+            "backend": self.name,
+            "sessions": count("sessions"),
+            "identities": count("identities"),
+            "detections": count("detections"),
+            "trajectories": count("trajectories"),
+            "latest_session": latest[0] if latest else None,
+        }
+
     def close(self) -> None:  # nothing persistent to release
         return None
 
@@ -277,6 +478,63 @@ def fetch_summary(limit_sessions: int = 10) -> dict[str, Any]:
     backend = create_backend()
     try:
         return backend.read_summary(limit_sessions=limit_sessions)
+    finally:
+        backend.close()
+
+
+def fetch_overview() -> dict[str, Any]:
+    backend = create_backend()
+    try:
+        return backend.overview()
+    finally:
+        backend.close()
+
+
+def fetch_sessions(limit: int = 50, offset: int = 0, q: str | None = None) -> dict[str, Any]:
+    backend = create_backend()
+    try:
+        return backend.list_sessions(limit=limit, offset=offset, q=q)
+    finally:
+        backend.close()
+
+
+def fetch_session_bundle(session_id: str, include_trajectories: bool = True) -> dict[str, Any] | None:
+    """Everything the session-detail page needs in one round trip."""
+    backend = create_backend()
+    try:
+        session = backend.get_session(session_id)
+        if session is None:
+            return None
+        identities = backend.get_identities(session_id)
+        class_counts = backend.get_class_counts(session_id)
+        activity = backend.get_activity(session_id)
+        trajectories = backend.get_trajectories(session_id) if include_trajectories else []
+        detections_total = sum(int(row["count"]) for row in class_counts)
+        return {
+            "session": session,
+            "identities": identities,
+            "class_counts": class_counts,
+            "activity": activity,
+            "trajectories": trajectories,
+            "detections_total": detections_total,
+            "trajectory_points": len(trajectories),
+        }
+    finally:
+        backend.close()
+
+
+def fetch_trajectories(session_id: str, identity_id: str | None = None) -> list[dict[str, Any]]:
+    backend = create_backend()
+    try:
+        return backend.get_trajectories(session_id, identity_id)
+    finally:
+        backend.close()
+
+
+def fetch_detections(session_id: str, limit: int = 5000, offset: int = 0) -> list[dict[str, Any]]:
+    backend = create_backend()
+    try:
+        return backend.get_detections(session_id, limit=limit, offset=offset)
     finally:
         backend.close()
 

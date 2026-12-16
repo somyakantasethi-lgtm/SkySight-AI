@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -10,7 +12,30 @@ from typing import Any
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG_PATH = ROOT / "config.yaml"
+
+
+def project_root() -> Path:
+    """Directory that holds ``config.yaml``, ``data/`` and ``models/``.
+
+    ``SKYSIGHT_ROOT`` wins (the desktop build points it at a per-user folder),
+    then the executable folder when frozen, then the source checkout.
+    """
+    override = os.environ.get("SKYSIGHT_ROOT")
+    if override:
+        return Path(override).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return ROOT
+
+
+def default_config_path() -> Path:
+    root = project_root()
+    candidate = root / "config.yaml"
+    return candidate if candidate.is_file() else ROOT / "config.yaml"
+
+
+DEFAULT_CONFIG_PATH = default_config_path()
+
 
 
 @dataclass
@@ -60,9 +85,9 @@ class PipelineConfig:
 
 
 def resolve_path(path: str | Path) -> Path:
-    """Resolve relative paths against the project root."""
+    """Resolve relative paths against the active project root."""
     p = Path(path).expanduser()
-    return p if p.is_absolute() else ROOT / p
+    return p if p.is_absolute() else project_root() / p
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -84,7 +109,7 @@ def load_config(
 
     ``overrides`` mirrors the YAML structure (nested dicts for reid/trajectory/storage).
     """
-    cfg_path = Path(path) if path else DEFAULT_CONFIG_PATH
+    cfg_path = Path(path) if path else default_config_path()
     with open(cfg_path, "r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
 

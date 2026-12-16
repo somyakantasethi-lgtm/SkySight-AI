@@ -69,7 +69,7 @@ Tuning in `config.yaml`: lower `threshold` → more merges (risk of confusing lo
 
 ## 🚀 Quickstart
 
-Requires **Python 3.10+** (developed and tested on Python 3.14, Windows).
+Requires **Python 3.10+** (developed and tested on Python 3.14, Windows) and **Node 18+** for the React UI.
 
 ```powershell
 # 1. Create and activate a virtual environment
@@ -80,20 +80,62 @@ python -m venv .venv
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Launch the dashboard
-streamlit run app.py
+# 3. Build the React dashboard once
+cd frontend
+npm install
+npm run build
+cd ..
+
+# 4. Start the web app
+python -m scripts.run_web
 ```
 
-Open <http://localhost:8501>, keep **Sample video** selected and press **▶ Start**. On first run the app automatically downloads `yolo11n.pt` (~5 MB) into `models/weights/`, `osnet_x0_25_msmt17.pth` (~2 MB) into `models/weights/` and the sample clip into `data/samples/`.
+Open <http://127.0.0.1:8000>. On first run the pipeline downloads `yolo11n.pt` (~5 MB), `osnet_x0_25_msmt17.pth` (~2 MB) and the sample clip into `models/` and `data/samples/`.
+
+For UI development run the API and Vite together:
+
+```powershell
+python -m scripts.run_web --reload      # API on :8000
+cd frontend; npm run dev                # UI on :5173 with /api + /ws proxy
+```
 
 ### Using the dashboard
 
-* **Source** – sample clip, webcam (index), uploaded video (webcam recording or recorded drone footage), or a live RTSP/HTTP drone stream.
-* **Camera profile** – `Webcam / CCTV` or `Aerial / drone footage`.
-* **Pipeline settings** – save to database toggle, confidence, inference size, Re-ID on/off, model and threshold, speed labels.
-* **Live tab** – annotated stream with boxes, persistent short IDs and fading trails; metrics on the right; identity table.
-* **Database tab** – recent sessions, identities from the latest session, detection counts per class.
-* **Stop** ends the session and flushes everything to the database.
+* **Live** – pick a source (sample clip, uploaded file, browser webcam, or an RTSP/HTTP drone stream), choose a camera profile, tune detection/Re-ID, then **Start**. Annotated frames stream over WebSocket with live FPS, latency, class counts and tracked identities.
+* **Sessions** – every stored run with pagination and search.
+* **Session detail** – H.264 recording, interactive trajectory map, class/activity charts, identity table, plus identities/detections/trajectories CSV downloads.
+* **About** – pipeline explanation, stack, profiles and run commands.
+* **Stop** ends the session, finalises the recording and flushes everything to SQLite (or Supabase when configured).
+
+---
+
+## 🪟 Desktop app (offline)
+
+The same dashboard ships as a Windows desktop app: a native window (Edge WebView2), a bundled FastAPI backend, cached models and a local SQLite database — no terminal, browser or internet needed.
+
+```powershell
+# Cache the models and sample clips first (one-time, needs internet)
+python -m scripts.run_cli --source sample --max-frames 1 --no-display --no-save
+
+# Build the executable (frontend must be built first)
+python -m PyInstaller skysight.spec --noconfirm --clean
+# → dist/SkySight AI/SkySight AI.exe
+```
+
+Or run `powershell -ExecutionPolicy Bypass -File scripts\build_desktop.ps1`, which does the caching, icon and build in one go.
+
+Run `SkySight AI.exe` (or a shortcut to it). On first launch the app seeds `config.yaml`, YOLO11n + OSNet weights and the sample clips into `%LOCALAPPDATA%\SkySight AI\`, then starts the backend on a free localhost port.
+
+| What | Where |
+| --- | --- |
+| Database | `%LOCALAPPDATA%\SkySight AI\data\skysight.db` |
+| Recordings / uploads | `%LOCALAPPDATA%\SkySight AI\data\recordings`, `...\data\uploads` |
+| Weights / samples / config | `%LOCALAPPDATA%\SkySight AI\models`, `...\data\samples`, `...\config.yaml` |
+| Logs | `%LOCALAPPDATA%\SkySight AI\logs\desktop.log` |
+
+Override the data folder with `SKYSIGHT_HOME`. Start it without the window (`--no-window`), in your browser (`--browser`) or on a fixed port (`--port 8000`) if you need to debug it.
+
+> The desktop window relies on WebView2, which ships with Windows 11 and current Windows 10. Camera capture is best in the browser build; sample clips, uploads, drone streams, recordings and the full session browser work everywhere.
 
 ---
 
@@ -189,16 +231,29 @@ Writes are queued and flushed in batches by a background thread, so database/net
 ## 📁 Project structure
 
 ```
-├── app.py                  # Streamlit dashboard
+├── app.py                  # Legacy Streamlit dashboard (still works)
+├── desktop/app.py          # Desktop launcher: native window + local backend
+├── skysight.spec           # PyInstaller spec for the Windows app
 ├── config.yaml             # Defaults + webcam / aerial profiles
 ├── requirements.txt
 ├── .env.example            # Supabase credentials template
 ├── db/
 │   └── schema.sql          # Supabase PostgreSQL schema (tables, indexes, RLS)
+├── frontend/               # React + TypeScript dashboard (Vite)
+│   ├── src/pages/          # Live, Sessions, SessionDetail, About
+│   ├── src/components/     # Layout, charts, trajectory map, video player
+│   └── public/fonts/       # Bundled Inter / JetBrains Mono (offline)
+├── server/
+│   ├── main.py             # FastAPI app: REST, WebSocket, SPA, video/CSV
+│   ├── live.py             # Live session engine (pull + browser-push)
+│   └── recorder.py         # H.264 recorder (ffmpeg, OpenCV fallback)
 ├── scripts/
-│   └── run_cli.py          # Headless runner (webcam / file / stream / sample)
+│   ├── run_web.py          # Start the web app
+│   ├── run_cli.py          # Headless runner (webcam / file / stream / sample)
+│   ├── vendor_fonts.py     # Refresh the bundled webfonts
+│   └── make_icon.py        # Generate build/icon.ico
 ├── src/
-│   ├── config.py           # Typed config loading, device resolution
+│   ├── config.py           # Typed config loading, project/data roots
 │   ├── osnet.py            # Self-contained OSNet backbone + weight download
 │   ├── reid.py             # OSNet & colour embedders, IdentityGallery
 │   ├── trajectory.py       # Trail smoothing, speed, distance
@@ -235,11 +290,11 @@ The suite covers the identity gallery (re-association, TTL, active-track protect
 
 ## ☁️ Hosting it online
 
-The app is ready to deploy to any platform that runs a Streamlit app from a Git repository.
+The FastAPI + React build serves the API and the dashboard from one process, so it runs anywhere that can execute `python -m scripts.run_web` (or the Dockerfile). The legacy Streamlit dashboard can still be hosted with the options below.
 
 ### Option A - Hugging Face Spaces (free, no GitHub needed)
 
-Free CPU tier: 2 vCPU, 16 GB RAM. Recommended while GitHub signup is unavailable.
+Free CPU tier: 2 vCPU, 16 GB RAM. The included `scripts/deploy_hf.py` publishes the FastAPI app.
 
 1. Create a free account at <https://huggingface.co/join>.
 2. Create a **Write** token at <https://huggingface.co/settings/tokens>.

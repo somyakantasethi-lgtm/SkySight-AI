@@ -1,0 +1,4 @@
+# Desktop build only: native window + packaging (see README "Desktop app").
+-r requirements.txt
+pywebview>=5.0
+pyinstaller>=6.10

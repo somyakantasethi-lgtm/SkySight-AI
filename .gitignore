@@ -8,3 +8,14 @@ models/
 out/
 runs/
 *.part
+*.log
+
+# Web app
+.tools/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Desktop build
+build/
+dist/
