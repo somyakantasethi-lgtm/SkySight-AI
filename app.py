@@ -204,8 +204,11 @@ with st.sidebar:
         show_speed = st.checkbox("Show speed in box labels", value=False)
 
     st.divider()
+    no_camera = source_type == "Webcam" and not st.session_state.get("webcam_scan")
+    if no_camera and not running_now:
+        st.caption("Start is disabled while no camera is available.")
     btn_start_col, btn_stop_col = st.columns(2)
-    start_clicked = btn_start_col.button("▶ Start", type="primary", width="stretch", disabled=running_now)
+    start_clicked = btn_start_col.button("▶ Start", type="primary", width="stretch", disabled=running_now or no_camera)
     stop_clicked = btn_stop_col.button("⏹ Stop", width="stretch", disabled=not running_now)
     st.caption(f"Device: {device_label(resolve_device())} · Storage: {storage_backend_name().upper()}")
     if storage_backend_name() == "sqlite":
