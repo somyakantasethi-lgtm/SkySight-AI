@@ -290,7 +290,7 @@ You can also create the Space through the website (New Space -> SDK: Streamlit -
 
 ### Cloud notes
 
-* **Webcam** on a hosted app would try to open the *server's* camera, which does not exist - use **Sample video**, **Video file** (upload) or a **public RTSP/HTTP stream** instead. (For visitors to use their own webcam you would add browser capture via `streamlit-webrtc`.)
+* **Webcam** on a hosted app tries to open the *server's* camera, which does not exist - use **Browser webcam (WebRTC)** to stream the visitor's own camera from the browser through `streamlit-webrtc` (works locally and on hosted deployments), or use **Sample video**, **Video file** (upload) or a **public RTSP/HTTP stream**. Browser camera needs the `streamlit-webrtc` package from `requirements.txt`; the WebRTC handshake uses a public STUN server (`stun.l.google.com`) and falls back gracefully if the camera is blocked.
 * **Storage:** hosted filesystems are ephemeral. Configure Supabase secrets as above; otherwise sessions are lost when the app restarts.
 * **Speed:** free tiers are CPU-only, so expect roughly 3-7 FPS on uploaded clips; a GPU host (or Streamlit Cloud with a GPU-enabled paid plan / a small cloud VM with CUDA) is needed for real-time video.
 * `.streamlit/config.toml` raises the upload limit to 500 MB; `packages.txt` installs the OpenCV system libraries on Linux; `requirements.txt` pulls the CPU build of PyTorch.

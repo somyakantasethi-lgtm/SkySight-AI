@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import shutil
 import time
 import urllib.request
@@ -119,6 +120,72 @@ def list_webcams(max_index: int = WEBCAM_SCAN_MAX) -> list[int]:
             cap.release()
             found.append(index)
     return found
+
+
+class FrameQueueSource:
+    """Live source fed by frames pushed from another thread (browser WebRTC camera).
+
+    ``read`` never blocks for long: it returns ``(False, None, 0.0)`` when no
+    frame is queued yet so callers can stay responsive. ``stalled`` flips to
+    True when the stream delivered frames and then went silent (camera stopped).
+    """
+
+    is_live = True
+    is_queue = True
+
+    def __init__(self, label: str = "browser webcam", maxsize: int = 8, timeout: float = 0.25, stall_s: float = 8.0):
+        self.label = label
+        self._q: queue.Queue = queue.Queue(maxsize=maxsize)
+        self._timeout = timeout
+        self._stall_s = stall_s
+        self._t0 = time.monotonic()
+        self._last_push = 0.0
+        self._frame_idx = 0
+        self._closed = False
+        self.stalled = False
+        self.width = 0
+        self.height = 0
+
+    def push(self, frame) -> None:
+        if self._closed or frame is None:
+            return
+        if self.height == 0:
+            self.height, self.width = frame.shape[:2]
+        self._last_push = time.monotonic()
+        try:
+            self._q.put_nowait(frame)
+        except queue.Full:
+            try:
+                self._q.get_nowait()  # drop the oldest frame, keep latency low
+            except queue.Empty:
+                pass
+            try:
+                self._q.put_nowait(frame)
+            except queue.Full:
+                pass
+
+    def read(self):
+        if self._closed:
+            self.stalled = True
+            return False, None, 0.0
+        if self._frame_idx > 0 and (time.monotonic() - self._last_push) > self._stall_s:
+            self.stalled = True
+            return False, None, 0.0
+        try:
+            frame = self._q.get(timeout=self._timeout)
+        except queue.Empty:
+            return False, None, 0.0
+        idx = self._frame_idx
+        self._frame_idx += 1
+        return True, frame, time.monotonic() - self._t0
+
+    def close(self) -> None:
+        self._closed = True
+        while True:
+            try:
+                self._q.get_nowait()
+            except queue.Empty:
+                break
 
 
 def _open_webcam(index: int, cfg: PipelineConfig | None) -> VideoSource:

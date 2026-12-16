@@ -1,3 +1,6 @@
+import time
+
+import numpy as np
 import pytest
 
 from src import video_source
@@ -54,3 +57,25 @@ def test_open_source_digit_string_uses_webcam(monkeypatch):
     assert src.is_live is True
     src.close()
     assert cam.released
+
+
+def test_frame_queue_source_waits_then_reads_pushed_frames():
+    src = video_source.FrameQueueSource("browser webcam", timeout=0.01)
+    assert src.is_live and src.is_queue
+    assert src.read() == (False, None, 0.0)
+    assert not src.stalled
+    frame = np.zeros((4, 6, 3), dtype=np.uint8)
+    src.push(frame)
+    ok, out, ts = src.read()
+    assert ok and out is frame and ts >= 0
+    src.close()
+    assert src.read()[0] is False and src.stalled
+
+
+def test_frame_queue_source_detects_a_stalled_stream():
+    src = video_source.FrameQueueSource("browser webcam", timeout=0.01, stall_s=0.05)
+    src.push(np.zeros((2, 2, 3), dtype=np.uint8))
+    assert src.read()[0] is True
+    time.sleep(0.08)
+    assert src.read()[0] is False
+    assert src.stalled

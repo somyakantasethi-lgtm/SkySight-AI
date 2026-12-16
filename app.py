@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+import uuid
 from pathlib import Path
 
 import pandas as pd
@@ -17,10 +18,32 @@ from dotenv import load_dotenv
 from src.config import device_label, load_config, resolve_device, resolve_path
 from src.storage import StorageSink, fetch_summary, storage_backend_name
 from src.tracker import VisionPipeline
-from src.video_source import DEFAULT_SAMPLE, SAMPLE_FILES, list_webcams, open_source
+from src.video_source import DEFAULT_SAMPLE, SAMPLE_FILES, FrameQueueSource, list_webcams, open_source
 from src.viz import draw_overlay
 
+try:  # browser-side webcam streamed with WebRTC (optional dependency)
+    from streamlit_webrtc import WebRtcMode, webrtc_streamer
+except Exception:  # pragma: no cover - package missing
+    WebRtcMode = None  # type: ignore[assignment]
+    webrtc_streamer = None  # type: ignore[assignment]
+
 load_dotenv(resolve_path(".env"))
+
+# token -> FrameQueueSource fed by the browser-camera callback thread
+_BROWSER_CAMERAS: dict[str, FrameQueueSource] = {}
+
+
+def _browser_camera_callback(token: str):
+    def callback(frame):
+        source = _BROWSER_CAMERAS.get(token)
+        if source is not None:
+            try:
+                source.push(frame.to_ndarray(format="bgr24"))
+            except Exception:
+                pass
+        return frame
+
+    return callback
 
 st.set_page_config(page_title="SkySight AI", page_icon="🎯", layout="wide")
 
@@ -68,6 +91,9 @@ def finalize_session(notice: str | None = None) -> bool:
     """Close source / pipeline / sink for the current session. Idempotent."""
     pipe = st.session_state.pop("pipeline", None)
     src = st.session_state.pop("source", None)
+    token = st.session_state.get("webrtc_token")
+    if token:
+        _BROWSER_CAMERAS.pop(token, None)
     sink = st.session_state.pop("sink", None)
     meta = st.session_state.pop("session_meta", None)
     started_unix = st.session_state.pop("started_unix", None)
@@ -123,13 +149,14 @@ with st.sidebar:
 
     source_type = st.radio(
         "Video source",
-        ["Sample video", "Webcam", "Video file", "Drone stream (RTSP / URL)"],
+        ["Sample video", "Webcam", "Browser webcam (WebRTC)", "Video file", "Drone stream (RTSP / URL)"],
         index=0,
         disabled=running_now,
     )
 
     sample_name = DEFAULT_SAMPLE
     cam_index = 0
+    webcam_playing = False
     uploaded = None
     stream_url = ""
     if source_type == "Sample video":
@@ -167,6 +194,27 @@ with st.sidebar:
                 "instead. For live camera capture, run `streamlit run app.py` on your own computer."
             )
             st.caption("On your own machine: close other apps using the camera, check camera permissions, then rescan.")
+    elif source_type == "Browser webcam (WebRTC)":
+        token = st.session_state.setdefault("webrtc_token", uuid.uuid4().hex[:8])
+        if webrtc_streamer is None or WebRtcMode is None:
+            st.error("Browser camera support needs the `streamlit-webrtc` package (`pip install streamlit-webrtc`).")
+        else:
+            ctx = webrtc_streamer(
+                key=f"skysight-webcam-{token}",
+                mode=WebRtcMode.SENDRECV,
+                video_frame_callback=_browser_camera_callback(token),
+                media_stream_constraints={
+                    "video": {"width": {"ideal": 640}, "height": {"ideal": 480}},
+                    "audio": False,
+                },
+                rtc_configuration={"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]},
+                async_processing=True,
+            )
+            webcam_playing = bool(ctx is not None and ctx.state.playing)
+            if webcam_playing:
+                st.caption("Camera live. Press **▶ Start** below to analyse the stream.")
+            else:
+                st.caption("Press **START** in the camera panel, allow camera access, then press **▶ Start** below.")
     elif source_type == "Video file":
         uploaded = st.file_uploader(
             "Upload a clip (webcam recording or drone footage)", type=["mp4", "mov", "avi", "mkv", "webm"], disabled=running_now
@@ -204,11 +252,13 @@ with st.sidebar:
         show_speed = st.checkbox("Show speed in box labels", value=False)
 
     st.divider()
-    no_camera = source_type == "Webcam" and not st.session_state.get("webcam_scan")
-    if no_camera and not running_now:
-        st.caption("Start is disabled while no camera is available.")
+    camera_blocked = (source_type == "Webcam" and not st.session_state.get("webcam_scan")) or (
+        source_type == "Browser webcam (WebRTC)" and not webcam_playing
+    )
+    if camera_blocked and not running_now:
+        st.caption("Start is disabled until a camera is live.")
     btn_start_col, btn_stop_col = st.columns(2)
-    start_clicked = btn_start_col.button("▶ Start", type="primary", width="stretch", disabled=running_now or no_camera)
+    start_clicked = btn_start_col.button("▶ Start", type="primary", width="stretch", disabled=running_now or camera_blocked)
     stop_clicked = btn_stop_col.button("⏹ Stop", width="stretch", disabled=not running_now)
     st.caption(f"Device: {device_label(resolve_device())} · Storage: {storage_backend_name().upper()}")
     if storage_backend_name() == "sqlite":
@@ -237,6 +287,12 @@ elif start_clicked and not st.session_state.get("running"):
             source_arg = sample_name
         elif source_type == "Webcam":
             source_arg = cam_index
+        elif source_type == "Browser webcam (WebRTC)":
+            if webrtc_streamer is None:
+                raise RuntimeError("Browser camera support needs the `streamlit-webrtc` package.")
+            if not webcam_playing:
+                raise RuntimeError("Press START in the camera panel first.")
+            source_arg = None
         elif source_type == "Video file":
             if uploaded is None:
                 raise ValueError("Upload a video file first.")
@@ -261,7 +317,12 @@ elif start_clicked and not st.session_state.get("running"):
         with st.spinner("Loading YOLO11n + OSNet and opening the video source..."):
             pipe = VisionPipeline(cfg)
             pipe.load()
-            src = open_source(source_arg, cfg)
+            if source_type == "Browser webcam (WebRTC)":
+                token = str(st.session_state.get("webrtc_token", ""))
+                src = FrameQueueSource("browser webcam")
+                _BROWSER_CAMERAS[token] = src
+            else:
+                src = open_source(source_arg, cfg)
             meta = pipe.session_meta(src.label)
             started_unix = time.time()
             if save_db:
@@ -282,6 +343,8 @@ elif start_clicked and not st.session_state.get("running"):
         )
         running_now = True
     except Exception as exc:
+        if isinstance(src, FrameQueueSource):
+            _BROWSER_CAMERAS.pop(str(st.session_state.get("webrtc_token", "")), None)
         if src is not None:
             src.close()
         if sink is not None:
@@ -440,10 +503,24 @@ else:
     did_finalize = False
     # Optional frame cap (handy for smoke tests / quick demos); 0 = run until the source ends.
     max_frames = int(os.getenv("SKYSIGHT_MAX_FRAMES", "0") or 0)
+    waiting_notice_at = 0.0
     try:
         while st.session_state.get("running", False):
             ok, frame, ts = src.read()
             if not ok:
+                if getattr(src, "is_queue", False):
+                    if getattr(src, "stalled", False):
+                        end_reason = "Camera stream ended - session saved."
+                        break
+                    # Still waiting for browser frames: refresh the status (which also
+                    # lets Streamlit process Stop clicks) about once a second.
+                    if time.monotonic() - waiting_notice_at >= 1.0:
+                        waiting_notice_at = time.monotonic()
+                        status_ph.info(
+                            f"**{src.label}** · waiting for the camera — press **START** in the camera panel "
+                            f"and allow camera access · profile `{cfg.profile}` · {device_label(pipe.device)}"
+                        )
+                    continue
                 end_reason = "Source ended - session saved."
                 break
             result = pipe.process_frame(frame, ts)
