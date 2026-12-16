@@ -173,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
 
         import webview
 
-        webview.create_window(
+        window = webview.create_window(
             APP_NAME,
             url,
             width=DEFAULT_SIZE[0],
@@ -182,6 +182,17 @@ def main(argv: list[str] | None = None) -> int:
             background_color="#060a13",
             text_select=False,
         )
+
+        def on_loaded() -> None:
+            print("[desktop] dashboard loaded in the app window", flush=True)
+
+        def on_closing() -> None:
+            print("[desktop] window closing, shutting down", flush=True)
+
+        if window is not None:
+            window.events.loaded += on_loaded
+            window.events.closing += on_closing
+
         webview.start()
         return 0
     except Exception as exc:  # pragma: no cover - desktop only
@@ -192,6 +203,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     finally:
+        try:
+            from server.live import manager
+
+            manager.stop()
+        except Exception:
+            pass
         if server is not None:
             server.should_exit = True
             time.sleep(0.4)
