@@ -160,10 +160,13 @@ with st.sidebar:
             )
             st.caption("Pick the camera that answered. Close other apps that hold it.")
         else:
-            cam_index = int(
-                st.number_input("Camera index", min_value=0, max_value=8, value=0, step=1, disabled=running_now)
+            cam_index = 0
+            st.info(
+                "No camera is available to this app. On a hosted deployment (such as Streamlit Cloud) it runs on a "
+                "remote server with no webcam — use **Sample video**, upload a **Video file**, or a **Drone stream** "
+                "instead. For live camera capture, run `streamlit run app.py` on your own computer."
             )
-            st.caption("No camera answered a test grab. Close other apps using it, check Windows camera privacy settings, then rescan.")
+            st.caption("On your own machine: close other apps using the camera, check camera permissions, then rescan.")
     elif source_type == "Video file":
         uploaded = st.file_uploader(
             "Upload a clip (webcam recording or drone footage)", type=["mp4", "mov", "avi", "mkv", "webm"], disabled=running_now

@@ -131,10 +131,18 @@ def _open_webcam(index: int, cfg: PipelineConfig | None) -> VideoSource:
                 f"Could not open webcam {index}. Camera index {tried} responded instead — "
                 f"pick index {others[0]} in the sidebar."
             )
+        if os.name == "nt":
+            hint = (
+                "check that it is plugged in, close any other app that is using it, and allow "
+                "camera access for desktop apps in Windows Settings > Privacy & security > Camera."
+            )
+        else:
+            hint = (
+                "check that a camera is attached to the machine running this app (hosted servers "
+                "usually have none) and that no other process is using it."
+            )
         raise RuntimeError(
-            f"Could not open webcam {index}. No camera answered at indices 0-{WEBCAM_SCAN_MAX}: "
-            "check that it is plugged in, close any other app that is using it, and allow "
-            "camera access for desktop apps in Windows Settings > Privacy & security > Camera."
+            f"Could not open webcam {index}. No camera answered at indices 0-{WEBCAM_SCAN_MAX}: {hint}"
         )
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     if cfg is not None:
