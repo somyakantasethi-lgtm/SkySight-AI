@@ -225,6 +225,7 @@ Writes are queued and flushed in batches by a background thread, so database/net
 │   └── vendor_fonts.py     # Refresh the bundled webfonts
 ├── src/
 │   ├── config.py           # Typed config loading, project/data roots
+│   ├── device.py           # CUDA / MPS detection for the optional GPU mode
 │   ├── osnet.py            # Self-contained OSNet backbone + weight download
 │   ├── reid.py             # OSNet & colour embedders, IdentityGallery
 │   ├── trajectory.py       # Trail smoothing, speed, distance

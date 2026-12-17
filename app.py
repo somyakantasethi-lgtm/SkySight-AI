@@ -15,7 +15,8 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from src.config import available_gpu, device_label, load_config, resolve_device, resolve_path
+from src.config import device_label, load_config, resolve_device, resolve_path
+from src.device import available_gpu
 from src.storage import StorageSink, fetch_summary, storage_backend_name
 from src.tracker import VisionPipeline
 from src.video_source import DEFAULT_SAMPLE, SAMPLE_FILES, FrameQueueSource, list_webcams, open_source

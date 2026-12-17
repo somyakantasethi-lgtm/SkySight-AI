@@ -11,6 +11,8 @@ from typing import Any
 
 import yaml
 
+from .device import available_gpu
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -126,20 +128,6 @@ def load_config(
     storage = StorageConfig(**merged.pop("storage", {}))
     merged["profile"] = profile
     return PipelineConfig(reid=reid, trajectory=trajectory, storage=storage, **merged)
-
-
-def available_gpu() -> str | None:
-    """Return the best GPU accelerator available to torch (CUDA or Apple MPS), or None."""
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            return "cuda:0"
-        if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
-            return "mps"
-    except Exception:
-        pass
-    return None
 
 
 def resolve_device(preference: str = "auto") -> str:
