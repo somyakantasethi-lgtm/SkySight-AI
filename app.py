@@ -384,7 +384,9 @@ elif start_clicked and not st.session_state.get("running"):
             show_speed=show_speed,
             start_error=None,
         )
-        running_now = True
+        # Rerun once so the sidebar renders the "running" state (Stop enabled,
+        # Start disabled) before the blocking live loop takes over this run.
+        st.rerun()
     except Exception as exc:
         if isinstance(src, FrameQueueSource):
             _browser_camera_registry().pop(str(st.session_state.get("webrtc_token", "")), None)
